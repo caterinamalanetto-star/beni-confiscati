@@ -26,6 +26,19 @@
   .reg { stroke: var(--bg); stroke-width: 0.8; cursor: pointer; transition: fill 160ms ease; }
   .reg:hover { fill: var(--grey-4); }
   .reg.is-on { fill: var(--grey-4); }
+  .search { display: block; margin: 0 0 14px; max-width: 360px; }
+  .search span { display: block; font-size: 13px; font-weight: 600; margin: 0 0 5px; }
+  .search input { width: 100%; font: 400 15px/1.2 var(--sans); color: var(--ink); background: var(--tip-bg); border: 1px solid var(--grey-4); border-radius: 2px; padding: 9px 10px; }
+  .search input:focus { outline: 2px solid var(--blue); outline-offset: 0; border-color: var(--blue); }
+  .search small { display: block; min-height: 16px; font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+  .plist { font-size: 13px; line-height: 1.45; margin: 10px 0 0; }
+  .plist b { display: block; font-size: 12px; font-weight: 600; margin: 8px 0 2px; }
+  .plist .no b { color: var(--red); }
+  .plist .si b { color: var(--blue); }
+  .plist span { color: var(--ink-2); }
+  .plist summary { cursor: pointer; margin: 8px 0 2px; font-size: 12px; }
+  .plist summary b { margin: 0; }
+  .prov-line { fill: none; stroke: var(--ink); pointer-events: none; }
   @media (max-width: 559px) {
     .mapwrap { flex-direction: column; gap: 4px; }
     .side { width: 100%; padding-top: 0; }
@@ -51,10 +64,15 @@
       <button type="button" data-k="tutti" aria-pressed="true">Tutti i Comuni</button>
       <button type="button" data-k="no" aria-pressed="false">Solo chi non pubblica</button>
     </div>
+    <label class="search" for="q"><span>Cerca la tua provincia</span>
+      <input id="q" type="search" list="prov-list" placeholder="Nome o sigla, per esempio Bari o BA" autocomplete="off" aria-describedby="q-msg">
+      <small id="q-msg" aria-live="polite"></small>
+    </label>
+    <datalist id="prov-list"></datalist>
     <div class="mapwrap">
       <div id="map"></div>
       <aside class="side">
-        <p class="side__hint">Tocca una regione per ingrandirla, passa su un pallino per il nome del Comune.</p>
+        <p class="side__hint">Tocca una regione o cerca una provincia per ingrandirla; passa su un pallino per il nome del Comune.</p>
         <div id="panel" aria-live="polite"></div>
         <button type="button" class="back" id="back" hidden>← Tutta Italia</button>
       </aside>
@@ -103,17 +121,22 @@
     return f;
   }
 
-  Promise.all([R.loadCSV("../data/rimandati-comuni-mappa.csv"), fetch("../data/regioni-italia.topo.json").then(function (r) { return r.json(); })])
+  Promise.all([R.loadCSV("../data/rimandati-comuni-mappa.csv"), fetch("../data/regioni-italia.topo.json").then(function (r) { return r.json(); }), fetch("../data/province-italia.topo.json").then(function (r) { return r.json(); })])
   .then(function (res) {
     var com = res[0].map(function (r) {
-      return { k: r["Comune"], pr: r["Provincia"], reg: r["Regione"], pub: r["Pubblica l'elenco"] === "sì", lon: R.num(r["Longitudine"]), lat: R.num(r["Latitudine"]) };
+      return { k: r["Comune"], pr: r["Sigla provincia"], prov: r["Provincia"], reg: r["Regione"], pub: r["Pubblica l'elenco"] === "sì", lon: R.num(r["Longitudine"]), lat: R.num(r["Latitudine"]) };
     });
     var regs = topoFeatures(res[1], "regions").map(rewind);
+    var provs = topoFeatures(res[2], "provinces").map(rewind);
+    var provNames = provs.map(function (f) { return f.properties.prov_name; }).sort(d3.ascending);
+    d3.select("#prov-list").selectAll("option").data(provNames).join("option").attr("value", function (d) { return d; });
+    function norm(t) { return String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]/g, ""); }
     var N = com.length, NO = com.filter(function (d) { return !d.pub; }).length;
-    function stats(reg) {
-      var s = com.filter(function (d) { return !reg || d.reg === reg; });
-      var no = s.filter(function (d) { return !d.pub; }).length;
-      return { n: s.length, no: no };
+    function inSel(d, sel) { return !sel || (sel.kind === "reg" ? d.reg === sel.name : d.prov === sel.name); }
+    function stats(sel) {
+      var s = com.filter(function (d) { return inSel(d, sel); });
+      var no = s.filter(function (d) { return !d.pub; });
+      return { n: s.length, no: no.length, list: s };
     }
 
     var bigNum = d3.select("#big-num");
@@ -123,18 +146,29 @@
     d3.select("#nota").text("Ogni pallino è un Comune, collocato al centro del suo territorio. Monitoraggio di cittadinanza attiva: il rapporto stima un'affidabilità del dato non inferiore all'88,5%. " +
       "Escluso il Comune di Erice, per cui gli autori hanno segnalato un errore di rilevazione. I Comuni nel frattempo fusi con altri sono collocati nel nuovo Comune.");
 
-    var mode = "tutti", zoomReg = null, lastW = 0;
+    var mode = "tutti", zoomSel = null, lastW = 0;
     var host = document.getElementById("chart"), mapEl = document.getElementById("map");
     var tip = R.tooltip(host);
     R.dismissOutside(host, function () { tip.hide(); });
 
     function panel() {
-      var s = stats(zoomReg), p = d3.select("#panel").html("");
-      p.append("div").attr("class", "panel__t").text(zoomReg || "Italia");
-      p.append("div").attr("class", "panel__num").text(f0(s.no));
-      p.append("p").attr("class", "panel__lab").text((s.no === 1 ? "Comune" : "Comuni") + " su " + f0(s.n) + " non pubblica" + (s.no === 1 ? "" : "no") +
-        " l'elenco (" + fmt(s.n ? s.no / s.n * 100 : 0, 1) + "%)");
-      d3.select("#back").attr("hidden", zoomReg ? null : true);
+      var s = stats(zoomSel), p = d3.select("#panel").html("");
+      var isProv = zoomSel && zoomSel.kind === "prov";
+      p.append("div").attr("class", "panel__t").text(!zoomSel ? "Italia" : isProv ? "Provincia di " + zoomSel.name : zoomSel.name);
+      if (isProv && !s.n) {
+        p.append("p").attr("class", "panel__lab").text("Nessun Comune di questa provincia risulta tra i destinatari di immobili confiscati monitorati da RimanDATI.");
+      } else {
+        p.append("div").attr("class", "panel__num").text(f0(s.no));
+        p.append("p").attr("class", "panel__lab").text((s.no === 1 ? "Comune" : "Comuni") + " su " + f0(s.n) + " non pubblica" + (s.no === 1 ? "" : "no") +
+          " l'elenco (" + fmt(s.n ? s.no / s.n * 100 : 0, 1) + "%)");
+      }
+      if (isProv && s.n) {
+        var names = function (f) { return s.list.filter(f).map(function (d) { return d.k; }).sort(d3.ascending); };
+        var l = p.append("div").attr("class", "plist"), no = names(function (d) { return !d.pub; }), si = names(function (d) { return d.pub; });
+        if (no.length) { var a = l.append("div").attr("class", "no"); a.append("b").text("Non pubblicano l'elenco"); a.append("span").text(no.join(", ")); }
+        if (si.length) { var b = l.append("details").attr("class", "si"); b.append("summary").append("b").style("display", "inline").text("Lo pubblicano: " + f0(si.length) + (si.length === 1 ? " Comune" : " Comuni")); b.append("span").text(si.join(", ")); b.on("toggle", R.scheduleHeight); }
+      }
+      d3.select("#back").attr("hidden", zoomSel ? null : true);
     }
     panel();
 
@@ -143,9 +177,30 @@
       d3.selectAll(".r-toggle button").attr("aria-pressed", function () { return this.getAttribute("data-k") === mode ? "true" : "false"; });
       style(true);
     });
-    d3.select("#back").on("click", function () { zoomReg = null; panel(); zoomTo(true); });
+    d3.select("#back").on("click", function () { zoomSel = null; document.getElementById("q").value = ""; d3.select("#q-msg").text(""); panel(); zoomTo(true); });
+    function pickProv(v) {
+      var t = norm(v); if (!t) return false;
+      var n2 = function (x) { return norm(String(x).toLowerCase().replace(/\b(di|del|della|dell|e)\b/g, " ")); };
+      var t2 = n2(v);
+      var f = provs.filter(function (f) { return norm(f.properties.prov_name) === t || n2(f.properties.prov_name) === t2 || norm(f.properties.prov_acr) === t; })[0] ||
+        provs.filter(function (f) { return f.properties.prov_name.split("/").some(function (p) { return n2(p).indexOf(t2) === 0; }); })[0];
+      if (!f) {   // forse è il nome di un Comune: porto alla sua provincia
+        var c = com.filter(function (d) { return norm(d.k) === t; })[0];
+        if (c) f = provs.filter(function (p) { return p.properties.prov_name === c.prov; })[0];
+      }
+      if (!f) return false;
+      zoomSel = { kind: "prov", name: f.properties.prov_name, f: f };
+      d3.select("#q-msg").text("");
+      panel(); zoomTo(true);
+      return true;
+    }
+    d3.select("#q").on("change", function () {
+      if (!pickProv(this.value) && this.value.trim()) d3.select("#q-msg").text("Provincia non trovata: prova con il nome per esteso o la sigla.");
+    }).on("input", function () {
+      if (provNames.indexOf(this.value) >= 0) pickProv(this.value);
+    }).on("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); this.blur(); } });
 
-    var svg, gMap, dots, proj, path, W0, H0, kNow = 1;
+    var svg, gMap, dots, proj, path, provLine, W0, H0, kNow = 1;
     function style(anim) {
       var t = dots.transition().duration(anim ? 400 : 0);
       t.style("fill", function (d) { return d.pub ? (mode === "no" ? "var(--grey-4)" : "var(--blue)") : "var(--red)"; })
@@ -153,10 +208,10 @@
     }
     function zoomTo(anim) {
       var tr = d3.zoomIdentity;
-      if (zoomReg) {
-        var f = regs.filter(function (r) { return r.properties.reg_name === zoomReg; })[0];
+      if (zoomSel) {
+        var f = zoomSel.f;
         var b = path.bounds(f), dx = b[1][0] - b[0][0], dy = b[1][1] - b[0][1];
-        var k = Math.min(8, 0.85 / Math.max(dx / W0, dy / H0));
+        var k = Math.min(zoomSel.kind === "prov" ? 14 : 8, 0.85 / Math.max(dx / W0, dy / H0));
         tr = d3.zoomIdentity.translate(W0 / 2, H0 / 2).scale(k).translate(-(b[0][0] + b[1][0]) / 2, -(b[0][1] + b[1][1]) / 2);
       }
       kNow = tr.k;
@@ -164,7 +219,8 @@
       g.attr("transform", tr.toString());
       var r0 = W0 < 400 ? 2 : 2.6;
       (anim ? dots.transition().duration(R.reduced ? 0 : 750) : dots).attr("r", r0 / Math.sqrt(tr.k)).style("stroke-width", 0.6 / tr.k);
-      gMap.selectAll(".reg").classed("is-on", function (r) { return r.properties.reg_name === zoomReg; }).style("stroke-width", 0.8 / tr.k);
+      gMap.selectAll(".reg").classed("is-on", function (r) { return zoomSel && zoomSel.kind === "reg" && r.properties.reg_name === zoomSel.name; }).style("stroke-width", 0.8 / tr.k);
+      provLine.attr("d", zoomSel && zoomSel.kind === "prov" ? path(zoomSel.f) : null).style("stroke-width", 1.5 / tr.k);
       tip.hide();
     }
 
@@ -185,10 +241,12 @@
       gMap.append("g").selectAll("path").data(regs).join("path").attr("class", "reg").attr("d", path)
         .style("fill", "var(--grey-5)")
         .on("click", function (ev, f) {
-          var n = f.properties.reg_name;
-          zoomReg = zoomReg === n ? null : (stats(n).n ? n : null);
+          var n = f.properties.reg_name, same = zoomSel && zoomSel.kind === "reg" && zoomSel.name === n;
+          zoomSel = same ? null : { kind: "reg", name: n, f: f };
+          document.getElementById("q").value = ""; d3.select("#q-msg").text("");
           panel(); zoomTo(true);
         });
+      provLine = gMap.append("path").attr("class", "prov-line");
       var ordered = com.slice().sort(function (a, b) { return (a.pub === b.pub) ? 0 : a.pub ? -1 : 1; }); // rossi sopra
       dots = gMap.append("g").attr("pointer-events", "none").selectAll("circle").data(ordered).join("circle")
         .attr("cx", function (d) { return d.x; }).attr("cy", function (d) { return d.y; })

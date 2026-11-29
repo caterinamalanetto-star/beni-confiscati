@@ -16,7 +16,7 @@ Pagine pubblicate su GitHub Pages. Ogni grafico legge il proprio CSV in `data/`:
 - `data/rimandati-comuni-regioni.csv`: Libera, Gruppo Abele, Università di Torino, RimanDATI 4ª edizione, dataset degli enti monitorati. Solo Comuni (1.173); conteggiato come «pubblica» lo stato «Elenco in formato tabellare». Escluso il Comune di Erice per l'errore segnalato nella nota postuma degli autori (22 ottobre 2026); nomi delle regioni uniformati.
 
 - `data/rimandati-comuni-mappa.csv`: stessi Comuni di RimanDATI (Erice escluso) con le coordinate del centro del territorio comunale, calcolate dai confini openpolis/Istat (`openpolis/geojson-italy`). Nomi con caratteri accentati corrotti nel file originale corretti; i Comuni fusi dopo il monitoraggio sono collocati nel nuovo Comune (Grancona → Val Liona, Prestine → Bienno, Tavarnelle Val di Pesa → Barberino Tavarnelle, Zelo Surrigone → Vermezzo con Zelo; Capaccio → Capaccio Paestum, Ionadi → Jonadi, Montebello Ionico → Montebello Jonico, Puegnago sul Garda → Puegnago del Garda per il nome ufficiale).
-- `data/regioni-italia.topo.json`: confini regionali, openpolis su dati Istat.
+- `data/regioni-italia.topo.json`, `data/province-italia.topo.json`: confini di regioni e province (comprese le nuove province sarde), openpolis su dati Istat. La colonna `Provincia` della mappa viene da questi confini.
 
 ## Snippet per il CMS
 
