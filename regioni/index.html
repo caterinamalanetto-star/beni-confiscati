@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Immobili confiscati destinati e in gestione per regione – Radar QN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,700&display=swap">
+<link rel="stylesheet" href="../assets/radar.css">
+<style>
+  .mapwrap { display: flex; gap: 28px; align-items: flex-start; }
+  .mapwrap svg { flex: none; }
+  .side { flex: 1 1 0; min-width: 0; padding-top: 8px; }
+  .side h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  .scale { display: flex; gap: 2px; margin: 0 0 4px; }
+  .scale button { flex: 1 1 0; height: 12px; border: 0; padding: 0; border-radius: 2px; cursor: pointer; }
+  .scale button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .scale-lab { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .stat { margin-top: 22px; padding-top: 10px; border-top: 1px solid var(--rule); }
+  .stat__num { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .stat__lab { font-size: 13px; line-height: 1.4; color: var(--ink-2); margin-top: 4px; }
+  .reg-lab { font-size: 11px; fill: var(--ink-2); }
+  .reg-lab b, .reg-lab .s { font-weight: 600; fill: var(--ink); }
+  @media (max-width: 559px) {
+    .mapwrap { flex-direction: column; gap: 8px; }
+    .side { width: 100%; padding-top: 0; }
+    .stats { display: flex; gap: 16px; }
+    .stats .stat { flex: 1 1 0; }
+  }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="../assets/radar.js"></script>
+</head>
+<body>
+<main class="radar">
+  <header>
+    <h1 class="r-title">Al Centro-Nord più di metà degli immobili confiscati aspetta ancora un'assegnazione</h1>
+    <p class="r-sub">Immobili confiscati gestiti dall'Agenzia nazionale (Anbsc) per regione al 31 dicembre 2025. L'area di ogni quadrato è proporzionale al totale tra beni destinati e beni ancora in gestione; il colore indica la quota ancora in gestione</p>
+  </header>
+
+  <div class="r-big" id="big" aria-hidden="true">
+    <span class="r-big__num" id="big-num">&nbsp;</span>
+    <span class="r-big__label" id="big-label"></span>
+  </div>
+
+  <figure class="r-chart" id="chart">
+    <div class="mapwrap">
+      <div id="map"></div>
+      <aside class="side">
+        <h2>Quota di immobili ancora in gestione</h2>
+        <div class="scale" id="scale" role="group" aria-label="Evidenzia le regioni per classe"></div>
+        <div class="scale-lab" id="scale-lab"></div>
+        <div class="stats" id="stats"></div>
+      </aside>
+    </div>
+  </figure>
+  <p class="r-note" id="nota"></p>
+
+  <footer class="r-foot">
+    <span>Fonte: Agenzia nazionale per l'amministrazione e la destinazione dei beni sequestrati e confiscati, Relazione sull'attività 2025</span>
+    <span>Elaborazione Radar – QN</span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  var R = Radar, fmt = R.fmt, f0 = function (v) { return fmt(v, 0); };
+  var SUD = ["Abruzzo", "Molise", "Campania", "Puglia", "Basilicata", "Calabria", "Sicilia", "Sardegna"];
+  var BREAKS = [0.3, 0.4, 0.5, 0.6];
+  var CLASS_COL = ["var(--blue-5)", "var(--blue-4)", "var(--blue-3)", "var(--blue-2)", "var(--blue-1)"];
+  var CLASS_LAB = ["meno del 30%", "30-40%", "40-50%", "50-60%", "60% e oltre"];
+  function cls(q) { var i = 0; while (i < BREAKS.length && q >= BREAKS[i]) i++; return i; }
+
+  R.loadCSV("../data/anbsc-immobili-regioni-2025.csv").then(function (rows) {
+    var all = rows.map(function (r) {
+      var d = { k: r["Regione"], s: r["Sigla"], col: R.num(r["Colonna"]), row: R.num(r["Riga"]),
+        dest: R.num(r["Destinati"]) || 0, gest: R.num(r["In gestione"]) || 0 };
+      d.tot = d.dest + d.gest; d.q = d.gest / d.tot; d.c = cls(d.q);
+      return d;
+    });
+    var data = all.filter(function (d) { return d.col != null; });
+    var estero = all.filter(function (d) { return d.col == null; });
+    var totG = d3.sum(all, function (d) { return d.gest; }), totD = d3.sum(all, function (d) { return d.dest; });
+    function area(f) {
+      var s = data.filter(f), g = d3.sum(s, function (d) { return d.gest; }), t = d3.sum(s, function (d) { return d.tot; });
+      return { g: g, t: t, q: g / t };
+    }
+    var sud = area(function (d) { return SUD.indexOf(d.k) >= 0; });
+    var cn = area(function (d) { return SUD.indexOf(d.k) < 0; });
+    var maxT = d3.max(data, function (d) { return d.tot; });
+
+    var bigNum = d3.select("#big-num");
+    d3.select("#big-label").text("immobili confiscati ancora in gestione all'Agenzia, in attesa di destinazione. Quelli già destinati sono " + f0(totD));
+    if (R.reduced) bigNum.text(f0(totG));
+    else { bigNum.text("0"); R.onFirstView(document.getElementById("big"), function () { R.countUp(bigNum, totG, f0, "play"); }); }
+
+    d3.select("#nota").text("Un immobile corrisponde a una particella catastale: un appartamento con il suo terreno può valere più di un bene. " +
+      "In gestione ci sono i beni con confisca di secondo grado o definitiva non ancora destinati. Il Mezzogiorno comprende Abruzzo, Molise, Campania, Puglia, Basilicata, Calabria, Sicilia e Sardegna. " +
+      (estero.length ? "Il totale comprende anche " + f0(d3.sum(estero, function (d) { return d.gest; })) + " immobili all'estero, esclusi dalla mappa." : ""));
+
+    // legenda-scala cliccabile
+    var picked = null, setDim = function () {};
+    var sc = d3.select("#scale").selectAll("button").data(CLASS_LAB).join("button").attr("type", "button")
+      .attr("aria-label", function (d) { return "Evidenzia le regioni con " + d + " di immobili in gestione"; })
+      .attr("aria-pressed", "false")
+      .style("background", function (d, i) { return CLASS_COL[i]; })
+      .on("click", function (ev, d) {
+        var i = CLASS_LAB.indexOf(d); picked = picked === i ? null : i;
+        sc.attr("aria-pressed", function (q, j) { return picked === j ? "true" : "false"; })
+          .style("opacity", function (q, j) { return picked == null || picked === j ? 1 : 0.35; });
+        setDim(picked == null ? null : function (r) { return r.c === picked; });
+      });
+    d3.select("#scale-lab").html("<span>meno del 30%</span><span>60% e oltre</span>");
+
+    var st = d3.select("#stats").selectAll("div").data([
+      { v: cn.q, lab: "ancora in gestione al Centro-Nord, su " + f0(cn.t) + " immobili" },
+      { v: sud.q, lab: "nel Mezzogiorno, su " + f0(sud.t) + " immobili" }
+    ]).join("div").attr("class", "stat");
+    st.append("div").attr("class", "stat__num").text(function (d) { return fmt(d.v * 100, 0) + "%"; });
+    st.append("div").attr("class", "stat__lab").text(function (d) { return d.lab; });
+
+    var host = document.getElementById("chart"), mapEl = document.getElementById("map");
+    var tip = R.tooltip(host);
+    R.dismissOutside(host, function () { tip.hide(); setDim(null); });
+
+    R.responsive(host, function (W, phase) {
+      var narrow = W < 560;
+      var c = narrow ? Math.floor(Math.min(W / 6, 62)) : 58;
+      var labH = 15, ch = c + labH;
+      var MW = c * 6, MH = ch * 8;
+      d3.select(mapEl).select("svg").remove();
+      var svg = d3.select(mapEl).append("svg").attr("width", MW).attr("height", MH).attr("role", "img")
+        .attr("aria-label", "Mappa a quadrati delle regioni italiane. Gli immobili ancora in gestione sono il " + fmt(cn.q * 100, 0) +
+          "% al Centro-Nord e il " + fmt(sud.q * 100, 0) + "% nel Mezzogiorno. La Sicilia ha il totale più alto, " + f0(maxT) + " immobili.");
+      svg.append("title").text("Immobili confiscati per regione, destinati e in gestione");
+      var side = function (d) { return Math.max(7, (c - 6) * Math.sqrt(d.tot / maxT)); };
+      var cell = svg.selectAll("g.cell").data(data).join("g").attr("class", "cell mark")
+        .attr("transform", function (d) { return "translate(" + (d.col * c) + "," + (d.row * ch) + ")"; });
+      // contorno della cella (riferimento della griglia)
+      cell.append("rect").attr("x", 1).attr("y", 1).attr("width", c - 2).attr("height", c - 2).attr("rx", 2)
+        .style("fill", "none").style("stroke", "var(--rule)");
+      var sq = cell.append("rect").attr("rx", 2).style("fill", function (d) { return CLASS_COL[d.c]; });
+      R.enter(sq, phase,
+        function (s) { s.attr("x", c / 2).attr("y", c / 2).attr("width", 0).attr("height", 0); },
+        function (s) { s.attr("x", function (d) { return (c - side(d)) / 2; }).attr("y", function (d) { return (c - side(d)) / 2; })
+          .attr("width", side).attr("height", side); });
+      var lab = cell.append("text").attr("class", "reg-lab").attr("x", c / 2).attr("y", c + 11).attr("text-anchor", "middle");
+      lab.append("tspan").attr("class", "s").text(function (d) { return d.s + " "; });
+      lab.append("tspan").text(function (d) { return fmt(d.q * 100, 0) + "%"; });
+
+      setDim = function (f) { cell.classed("is-dimmed", f ? function (d) { return !f(d); } : false); };
+      cell.append("rect").attr("class", "hit").attr("width", c).attr("height", ch)
+        .on("pointerenter pointerdown", function (ev, d) {
+          setDim(function (q) { return q === d; });
+          var mr = mapEl.getBoundingClientRect(), hr = host.getBoundingClientRect();
+          tip.show(R.tipHTML({ title: d.k, value: fmt(d.q * 100, 1) + "%", unit: "ancora in gestione",
+            rows: [["Immobili destinati", f0(d.dest)], ["Ancora in gestione", f0(d.gest)], ["Totale", f0(d.tot)]] }),
+            mr.left - hr.left + d.col * c + c / 2, mr.top - hr.top + d.row * ch + c / 2);
+        })
+        .on("pointerleave", function (ev) { if (ev.pointerType === "mouse") { tip.hide(); setDim(picked == null ? null : function (r) { return r.c === picked; }); } });
+      if (picked != null) setDim(function (r) { return r.c === picked; });
+      R.scheduleHeight();
+    });
+  }).catch(function (e) { R.fail("#chart", e); });
+})();
+</script>
+</body>
+</html>

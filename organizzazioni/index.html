@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sequestri e confische alle mafie per organizzazione – Radar QN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,700&display=swap">
+<link rel="stylesheet" href="../assets/radar.css">
+<style>
+  .r-toggle { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 999px; padding: 2px; margin: 0 0 14px; }
+  .r-toggle button { font: 500 13px/1 var(--sans); color: var(--ink-2); background: none; border: 0; border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+  .r-toggle button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .r-toggle button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  .org-name { font-size: 14px; font-weight: 600; fill: var(--ink); }
+  .org-sub { font-size: 12px; fill: var(--ink-2); }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="../assets/radar.js"></script>
+</head>
+<body>
+<main class="radar">
+  <header>
+    <h1 class="r-title">Due terzi dei patrimoni sequestrati alle mafie erano di Cosa nostra</h1>
+    <p class="r-sub">Sequestri e confische di prevenzione eseguiti dalla Dia per organizzazione criminale, dal 1992 al terzo trimestre 2026. Valori cumulati in euro correnti</p>
+  </header>
+
+  <div class="r-big" id="big" aria-hidden="true">
+    <span class="r-big__num"><span id="big-num">&nbsp;</span><span class="r-big__unit"> miliardi</span></span>
+    <span class="r-big__label" id="big-label"></span>
+  </div>
+
+  <figure class="r-chart" id="chart">
+    <div class="r-toggle" role="group" aria-label="Scegli la misura">
+      <button type="button" data-k="euro" aria-pressed="true">In euro</button>
+      <button type="button" data-k="quota" aria-pressed="false">Quota già confiscata</button>
+    </div>
+  </figure>
+  <div class="r-key">
+    <span><i class="sw" id="sw-seq" style="background:var(--blue-5)"></i><span id="lab-seq">Sequestrato</span></span>
+    <span><i class="sw" style="background:var(--blue)"></i>Di cui confiscato</span>
+  </div>
+  <p class="r-note" id="nota"></p>
+
+  <footer class="r-foot">
+    <span>Fonte: Direzione investigativa antimafia, misure di prevenzione patrimoniali (D.Lgs. 159/2011)</span>
+    <span>Elaborazione Radar – QN</span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  function tweenD(s, f) { if (s.attrTween) s.attrTween("d", f); else s.attr("d", function (d) { return f.call(this, d)(1); }); }
+  var R = Radar, fmt = R.fmt;
+  function eur(v) { return v >= 1e9 ? fmt(v / 1e9, 1) + " mld" : fmt(v / 1e6, 0) + " mln"; }
+  var NOTE = {
+    euro: "Solo operazioni della Dia: restano fuori i sequestri delle altre forze di polizia e le confische disposte nei processi penali. «Altre» comprende anche le mafie straniere.",
+    quota: "La quota confronta somme accumulate in oltre trent'anni: una parte dei sequestri più recenti ha ancora il procedimento aperto e potrebbe arrivare alla confisca. Il dato non misura quindi l'esito dei singoli procedimenti."
+  };
+
+  R.loadCSV("../data/dia-organizzazioni.csv").then(function (rows) {
+    var data = rows.map(function (r) {
+      return { k: r["Organizzazione"], seq: R.num(r["Sequestri euro"]), conf: R.num(r["Confische euro"]) };
+    });
+    data.forEach(function (d) { d.q = d.conf / d.seq; });
+    data.sort(function (a, b) { return b.seq - a.seq; });
+    var totS = d3.sum(data, function (d) { return d.seq; }), totC = d3.sum(data, function (d) { return d.conf; });
+    var lead = data[0];
+    var minQ = data.reduce(function (a, b) { return b.q < a.q ? b : a; });
+
+    var bigNum = d3.select("#big-num");
+    var f1 = function (v) { return fmt(v, 1); };
+    d3.select("#big-label").text("di euro di beni sequestrati alle mafie dal 1992. Le confische valgono " + fmt(totC / 1e9, 1) +
+      " miliardi, il " + fmt(totC / totS * 100, 0) + "% del sequestrato. " + lead.k + " da sola pesa per il " + fmt(lead.seq / totS * 100, 0) + "% dei sequestri");
+    if (R.reduced) bigNum.text(f1(totS / 1e9));
+    else { bigNum.text(f1(0)); R.onFirstView(document.getElementById("big"), function () { R.countUp(bigNum, totS / 1e9, f1, "play"); }); }
+
+    var key = "euro", lastW = 0;
+    var host = document.getElementById("chart");
+    var tip = R.tooltip(host), clear = function () {};
+    R.dismissOutside(host, function () { tip.hide(); clear(); });
+
+    d3.selectAll(".r-toggle button").on("click", function () {
+      key = this.getAttribute("data-k");
+      d3.selectAll(".r-toggle button").attr("aria-pressed", function () { return this.getAttribute("data-k") === key ? "true" : "false"; });
+      tip.hide();
+      draw(lastW, "play");
+    });
+    R.responsive(host, function (W, phase) { lastW = W; draw(W, phase); });
+
+    function draw(W, phase) {
+      var narrow = R.isNarrow(W);
+      d3.select("#nota").text(NOTE[key]);
+      d3.select("#sw-seq").style("background", key === "euro" ? "var(--blue-5)" : "var(--grey-5)");
+      d3.select("#lab-seq").text(key === "euro" ? "Sequestrato" : "Sequestrato non ancora confiscato");
+      var row = narrow ? 64 : 58, bh = narrow ? 18 : 20, nameH = 22;
+      var m = { top: 2, right: narrow ? 4 : 120, bottom: 2, left: 0 };
+      var w = W - m.left - m.right;
+      var H = m.top + m.bottom + row * data.length;
+      var x = d3.scaleLinear().domain([0, key === "euro" ? lead.seq : 1]).range([0, w]);
+      var by = function (i) { return i * row + nameH; };
+
+      d3.select(host).select("svg").remove();
+      var svg = d3.select(host).insert("svg", ".r-tip").attr("width", W).attr("height", H).attr("role", "img")
+        .attr("aria-label", "Barre per organizzazione: sequestri e confische Dia dal 1992. " + lead.k + " " + eur(lead.seq) +
+          " sequestrati e " + eur(lead.conf) + " confiscati. Quota confiscata più bassa: " + minQ.k + " con il " + fmt(minQ.q * 100, 1) + "%.");
+      svg.append("title").text("Sequestri e confische per organizzazione, dal 1992");
+      var g = svg.append("g").attr("transform", "translate(" + m.left + "," + m.top + ")");
+
+      var rows = g.selectAll("g.row").data(data).join("g").attr("class", "row")
+        .attr("transform", function (d, i) { return "translate(0," + (i * row) + ")"; });
+      rows.append("text").attr("class", "org-name").attr("y", 14).text(function (d) { return d.k; });
+      rows.append("text").attr("class", "org-sub").attr("x", W - m.right - (narrow ? 0 : 0)).attr("text-anchor", "end").attr("y", 14)
+        .text(function (d) { return narrow ? (key === "euro" ? eur(d.seq) : fmt(d.q * 100, 1) + "%") : ""; });
+
+      var outer = g.append("g").selectAll("path").data(data).join("path").attr("class", "mark")
+        .style("fill", key === "euro" ? "var(--blue-5)" : "var(--grey-5)");
+      var inner = g.append("g").selectAll("path").data(data).join("path").attr("class", "mark")
+        .style("fill", function (d) { return key === "quota" && d === minQ ? "var(--red)" : "var(--blue)"; });
+      var sv = function (d) { return key === "euro" ? d.seq : 1; }, cv = function (d) { return key === "euro" ? d.conf : d.q; };
+      R.enter(outer, phase,
+        function (s) { s.attr("d", function (d, i) { return R.barPathH(0, by(i), 0, bh, 2); }); },
+        function (s) { tweenD(s, function (d) { var i = data.indexOf(d); return function (t) { return R.barPathH(0, by(i), Math.max(2, x(sv(d))) * t, bh, 2); }; }); });
+      R.enter(inner, phase,
+        function (s) { s.attr("d", function (d, i) { return R.barPathH(0, by(i), 0, bh, 2); }); },
+        function (s) { tweenD(s, function (d) { var i = data.indexOf(d); return function (t) { return R.barPathH(0, by(i), Math.max(2, x(cv(d))) * t, bh, 2); }; }); }, R.DUR * 0.5);
+
+      // valori a destra (desktop)
+      var vals = g.append("g").selectAll("text").data(narrow ? [] : data).join("text").attr("class", "val-label mark")
+        .attr("x", function (d) { return x(sv(d)) + 8; }).attr("y", function (d, i) { return by(i) + bh / 2; }).attr("dy", "0.35em")
+        .style("fill", function (d) { return key === "quota" && d === minQ ? "var(--red)" : null; });
+      vals.each(function (d) {
+        var s = d3.select(this);
+        if (key === "euro") R.countUp(s, d.seq, eur, phase);
+        else R.countUp(s, d.q * 100, function (v) { return fmt(v, 1) + "% confiscato"; }, phase);
+      });
+      // etichetta del confiscato dentro la barra, se c'è spazio
+      var inLab = g.append("g").selectAll("text").data(data.filter(function (d) { return x(cv(d)) > 64; })).join("text")
+        .attr("class", "val-label mark").attr("x", function (d) { return x(cv(d)) - 6; }).attr("text-anchor", "end")
+        .attr("y", function (d) { return by(data.indexOf(d)) + bh / 2; }).attr("dy", "0.35em").style("fill", "var(--on-dark)")
+        .text(function (d) { return key === "euro" ? eur(d.conf) : ""; });
+      R.enter(inLab, phase, function (s) { s.style("opacity", 0); }, function (s) { s.style("opacity", 1); }, R.DUR);
+
+      clear = function () { [outer, inner, vals, inLab].forEach(function (s) { s.classed("is-dimmed", false); }); };
+      g.append("g").selectAll("rect").data(data).join("rect").attr("class", "hit")
+        .attr("x", 0).attr("width", W).attr("y", function (d, i) { return i * row; }).attr("height", row)
+        .on("pointerenter pointerdown", function (ev, d) {
+          [outer, inner, vals].forEach(function (s) { s.classed("is-dimmed", function (q) { return q !== d; }); });
+          inLab.classed("is-dimmed", function (q) { return q !== d; });
+          var i = data.indexOf(d);
+          tip.show(R.tipHTML({ title: d.k, value: fmt(d.q * 100, 1) + "%", unit: "del sequestrato è confiscato",
+            rows: [["Sequestri", fmt(d.seq / 1e6, 0) + " mln €"], ["Confische", fmt(d.conf / 1e6, 0) + " mln €"], ["Quota sui sequestri totali", fmt(d.seq / totS * 100, 1) + "%"]] }),
+            Math.min(x(sv(d)) * 0.6 + 20, W - 40), by(i) + m.top);
+        })
+        .on("pointerleave", function (ev) { if (ev.pointerType === "mouse") { tip.hide(); clear(); } });
+      R.scheduleHeight();
+    }
+  }).catch(function (e) { R.fail("#chart", e); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beni con confisca definitiva sul totale dei beni confiscati – Radar QN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,700&display=swap">
+<link rel="stylesheet" href="../assets/radar.css">
+<style>
+  .r-toggle { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 999px; padding: 2px; margin: 0 0 16px; }
+  .r-toggle button { font: 500 13px/1 var(--sans); color: var(--ink-2); background: none; border: 0; border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+  .r-toggle button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .r-toggle button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  .g-lab { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .g-share { font-size: 13px; font-weight: 600; fill: var(--blue); }
+  .g-share tspan { font-weight: 400; fill: var(--ink-2); }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="../assets/radar.js"></script>
+</head>
+<body>
+<main class="radar">
+  <header>
+    <h1 class="r-title">Solo un bene confiscato su nove ha la confisca definitiva</h1>
+    <p class="r-sub">Beni confiscati nei procedimenti di prevenzione iscritti nella banca dati del ministero della Giustizia dal 2021 al 2025, per stato della confisca. Dati aggiornati al 30 giugno 2026</p>
+  </header>
+
+  <div class="r-big" id="big" aria-hidden="true">
+    <span class="r-big__num" id="big-num">&nbsp;</span>
+    <span class="r-big__label" id="big-label"></span>
+  </div>
+
+  <figure class="r-chart" id="chart">
+    <div class="r-toggle" role="group" aria-label="Scegli la suddivisione">
+      <button type="button" data-k="tutti" aria-pressed="true">Totale</button>
+      <button type="button" data-k="Anno" aria-pressed="false">Per anno della confisca</button>
+      <button type="button" data-k="Area" aria-pressed="false">Per area</button>
+    </div>
+  </figure>
+  <div class="r-key">
+    <span><i class="sw" style="background:var(--blue)"></i>Confisca definitiva</span>
+    <span><i class="sw" style="background:var(--grey-5)"></i>Confisca non ancora definitiva</span>
+    <span id="unit"></span>
+  </div>
+  <p class="r-note" id="nota"></p>
+
+  <footer class="r-foot">
+    <span>Fonte: Ministero della Giustizia, Relazione semestrale al Parlamento sui beni sequestrati e confiscati, primo semestre 2026 (tabelle 5, 6 e 7)</span>
+    <span>Elaborazione Radar – QN</span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  var R = Radar, fmt = R.fmt, f0 = function (v) { return fmt(v, 0); };
+  var U = 50; // beni per quadratino
+  R.loadCSV("../data/giustizia-confische-anno.csv").then(function (rows) {
+    var recs = rows.map(function (r) {
+      return { grp: r["Gruppo"], lab: r["Etichetta"], nd: R.num(r["Confische non definitive"]), d: R.num(r["Confische definitive"]) };
+    });
+    var anni = recs.filter(function (r) { return r.grp === "Anno"; });
+    var tot = { lab: "Dal 2021 al 2025", nd: d3.sum(anni, function (r) { return r.nd; }), d: d3.sum(anni, function (r) { return r.d; }) };
+    var VIEWS = { tutti: [tot], Anno: anni, Area: recs.filter(function (r) { return r.grp === "Area"; }) };
+    Object.keys(VIEWS).forEach(function (k) { VIEWS[k].forEach(function (g) { g.t = g.nd + g.d; g.q = g.d / g.t; }); });
+
+    var share = tot.d / tot.t;
+    var bigNum = d3.select("#big-num"), fp = function (v) { return fmt(v, 1) + "%"; };
+    d3.select("#big-label").text("dei beni confiscati dal 2021 ha una confisca definitiva: " + f0(tot.d) + " su " + f0(tot.t) +
+      ". Senza sentenza definitiva un bene non può essere assegnato");
+    if (R.reduced) bigNum.text(fp(share * 100));
+    else { bigNum.text(fp(0)); R.onFirstView(document.getElementById("big"), function () { R.countUp(bigNum, share * 100, fp, "play"); }); }
+    d3.select("#unit").html('<i class="sw" style="background:none;border:1px solid var(--ink-2)"></i>Ogni quadratino = ' + U + " beni");
+    var NOTE = {
+      tutti: "La banca dati centrale registra i procedimenti di prevenzione dal 1° gennaio 2021: tra la confisca di primo grado e la sentenza della Cassazione passano anni, per questo nel periodo le confische definitive sono poche. Escluse le confische disposte nei processi penali. Quadratini arrotondati alle 50 unità.",
+      Anno: "Anno di emissione della confisca. Per le confische più recenti i gradi di giudizio sono in gran parte ancora in corso. Quadratini arrotondati alle 50 unità.",
+      Area: "Aree definite sui distretti di Corte d'appello. Le Isole comprendono i distretti di Palermo, Caltanissetta, Catania, Messina, Cagliari e Sassari. Quadratini arrotondati alle 50 unità."
+    };
+
+    var view = "tutti", lastW = 0;
+    var host = document.getElementById("chart");
+    var tip = R.tooltip(host), clear = function () {};
+    R.dismissOutside(host, function () { tip.hide(); clear(); });
+    var svg = d3.select(host).insert("svg", ".r-tip").attr("role", "img");
+    svg.append("title").text("Beni confiscati e confische definitive");
+    var gSq = svg.append("g"), gLab = svg.append("g"), gHit = svg.append("g");
+
+    d3.selectAll(".r-toggle button").on("click", function () {
+      view = this.getAttribute("data-k");
+      d3.selectAll(".r-toggle button").attr("aria-pressed", function () { return this.getAttribute("data-k") === view ? "true" : "false"; });
+      tip.hide();
+      draw(lastW, "move");
+    });
+    R.responsive(host, function (W, phase) { lastW = W; draw(W, phase); });
+
+    function layout(W, narrow) {
+      var groups = VIEWS[view], single = view === "tutti";
+      var labW = single || narrow ? 0 : 74, rightW = single || narrow ? 0 : 150;
+      var rowsN = single ? (narrow ? 20 : 10) : (narrow ? 5 : 4);
+      var counts = groups.map(function (g) { return { d: Math.round(g.d / U), nd: Math.round(g.nd / U) }; });
+      var maxCols = d3.max(counts, function (c) { return Math.ceil((c.d + c.nd) / rowsN); });
+      var s = Math.min(14, Math.floor((W - labW - rightW) / maxCols));
+      var gap = s >= 10 ? 2 : 1, side = s - gap;
+      var headH = single ? 0 : (narrow ? 22 : 0), gapY = single ? 0 : (narrow ? 18 : 16);
+      var sq = [], meta = [], y = single ? 24 : 0, di = 0, ni = 0;
+      groups.forEach(function (g, gi) {
+        var c = counts[gi], top = y + headH;
+        for (var i = 0; i < c.d + c.nd; i++) {
+          var isD = i < c.d, col = Math.floor(i / rowsN), r = i % rowsN;
+          sq.push({ id: isD ? "d" + (di++) : "n" + (ni++), def: isD, g: g, x: labW + col * s, y: top + r * s, side: side });
+        }
+        var h = rowsN * s - gap;
+        meta.push({ g: g, y0: y, top: top, h: headH + h, w: Math.ceil((c.d + c.nd) / rowsN) * s });
+        y = top + h + gapY;
+      });
+      return { sq: sq, meta: meta, H: y - gapY + 2, labW: labW, single: single, s: s };
+    }
+
+    function draw(W, phase) {
+      var narrow = R.isNarrow(W);
+      d3.select("#nota").text(NOTE[view]);
+      var L = layout(W, narrow);
+      svg.attr("width", W).attr("height", L.H)
+        .attr("aria-label", "Quadratini da " + U + " beni: " + f0(tot.d) + " beni con confisca definitiva su " + f0(tot.t) +
+          " confiscati dal 2021 al 2025, il " + fmt(share * 100, 1) + "%.");
+      var dur = phase === "static" ? 0 : R.DUR;
+      var sel = gSq.selectAll("rect").data(L.sq, function (d) { return d.id; });
+      sel.exit().transition().duration(dur / 2).style("opacity", 0).remove();
+      var ent = sel.enter().append("rect").attr("class", "mark").attr("rx", 1)
+        .style("fill", function (d) { return d.def ? "var(--blue)" : "var(--grey-5)"; })
+        .attr("x", function (d) { return d.x; }).attr("y", function (d) { return d.y; })
+        .attr("width", function (d) { return d.side; }).attr("height", function (d) { return d.side; });
+      var all = ent.merge(sel);
+      if (phase === "pre") { all.style("opacity", 0); }
+      else if (phase === "play") {
+        all.style("opacity", 0).transition().delay(function (d, i) { return (d.def ? 0 : 200) + (i % 60) * 8; }).duration(dur).style("opacity", 1);
+      } else if (phase === "move") {
+        ent.style("opacity", 0);
+        all.transition().delay(function (d, i) { return Math.min(i, 400) * 0.8; }).duration(dur).ease(R.EASE)
+          .attr("x", function (d) { return d.x; }).attr("y", function (d) { return d.y; })
+          .attr("width", function (d) { return d.side; }).attr("height", function (d) { return d.side; }).style("opacity", 1);
+      } else {
+        all.interrupt().style("opacity", 1).attr("x", function (d) { return d.x; }).attr("y", function (d) { return d.y; })
+          .attr("width", function (d) { return d.side; }).attr("height", function (d) { return d.side; });
+      }
+
+      // etichette dei gruppi
+      gLab.selectAll("*").remove();
+      var lab = gLab.selectAll("g").data(L.meta).join("g");
+      if (L.single) {
+        lab.append("text").attr("class", "g-share").attr("x", 0).attr("y", 14)
+          .text(function (m) { return fmt(m.g.q * 100, 1) + "% definitive"; })
+          .append("tspan").text(function (m) { return "  ·  " + f0(m.g.d) + " beni su " + f0(m.g.t); });
+      } else if (narrow) {
+        var t = lab.append("text").attr("x", 0).attr("y", function (m) { return m.y0 + 14; });
+        t.append("tspan").attr("class", "g-lab").style("font-weight", 600).style("fill", "var(--ink)").text(function (m) { return m.g.lab + "  "; });
+        t.append("tspan").style("fill", "var(--blue)").style("font-weight", 600).style("font-size", "13px").text(function (m) { return fmt(m.g.q * 100, 1) + "% definitive"; });
+      } else {
+        lab.append("text").attr("class", "g-lab").attr("x", 0).attr("y", function (m) { return m.top + m.h / 2; }).attr("dy", "0.35em").text(function (m) { return m.g.lab; });
+        var sh = lab.append("text").attr("class", "g-share").attr("x", function (m) { return L.labW + m.w + 8; })
+          .attr("y", function (m) { return m.top + m.h / 2; }).attr("dy", "0.35em");
+        sh.text(function (m) { return fmt(m.g.q * 100, 1) + "%"; }).append("tspan").text(" definitive");
+      }
+      if (phase === "pre") lab.style("opacity", 0);
+      else if (phase !== "static") lab.style("opacity", 0).transition().delay(dur * 0.6).duration(300).style("opacity", 1);
+
+      clear = function () { all.classed("is-dimmed", false); };
+      gHit.selectAll("*").remove();
+      gHit.selectAll("rect").data(L.meta).join("rect").attr("class", "hit")
+        .attr("x", 0).attr("width", W).attr("y", function (m) { return m.y0; }).attr("height", function (m) { return m.top - m.y0 + m.h; })
+        .on("pointerenter pointerdown", function (ev, m) {
+          if (!L.single) gSq.selectAll("rect").classed("is-dimmed", function (d) { return d.g !== m.g; });
+          tip.show(R.tipHTML({ title: m.g.lab, value: fmt(m.g.q * 100, 1) + "%", unit: "con confisca definitiva",
+            rows: [["Confische definitive", f0(m.g.d)], ["Non ancora definitive", f0(m.g.nd)], ["Totale beni confiscati", f0(m.g.t)]] }),
+            Math.min(L.labW + m.w * 0.5, W - 40), m.top + 4);
+        })
+        .on("pointerleave", function (ev) { if (ev.pointerType === "mouse") { tip.hide(); gSq.selectAll("rect").classed("is-dimmed", false); } });
+      R.scheduleHeight();
+    }
+  }).catch(function (e) { R.fail("#chart", e); });
+})();
+</script>
+</body>
+</html>

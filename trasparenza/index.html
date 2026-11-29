@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comuni che pubblicano l'elenco dei beni confiscati per regione – Radar QN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,700&display=swap">
+<link rel="stylesheet" href="../assets/radar.css">
+<style>
+  .r-toggle { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 999px; padding: 2px; margin: 0 0 12px; }
+  .r-toggle button { font: 500 13px/1 var(--sans); color: var(--ink-2); background: none; border: 0; border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+  .r-toggle button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .r-toggle button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  .stem { stroke: var(--rule); stroke-width: 1; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="../assets/radar.js"></script>
+</head>
+<body>
+<main class="radar">
+  <header>
+    <h1 class="r-title">Quattro Comuni su cinque pubblicano l'elenco dei beni confiscati. La Calabria è ultima</h1>
+    <p class="r-sub">Comuni destinatari di immobili confiscati che pubblicano sul proprio sito l'elenco dei beni ricevuti, per regione. Monitoraggio civico RimanDATI, quarta edizione (2026)</p>
+  </header>
+
+  <div class="r-big" id="big" aria-hidden="true">
+    <span class="r-big__num" id="big-num">&nbsp;</span>
+    <span class="r-big__label" id="big-label"></span>
+  </div>
+
+  <figure class="r-chart" id="chart">
+    <div class="r-toggle" role="group" aria-label="Ordina le regioni">
+      <button type="button" data-k="quota" aria-pressed="true">Per quota</button>
+      <button type="button" data-k="comuni" aria-pressed="false">Per numero di Comuni</button>
+    </div>
+  </figure>
+  <div class="r-key">
+    <span><i class="sw" style="background:var(--blue);border-radius:50%"></i>Area del cerchio: Comuni monitorati</span>
+    <span><i class="sw sw--ring" style="border-color:var(--grey)"></i>Meno di 10 Comuni, dato poco indicativo</span>
+  </div>
+  <p class="r-note" id="nota"></p>
+
+  <footer class="r-foot">
+    <span>Fonte: Libera, Gruppo Abele, Università di Torino, RimanDATI. Quarta edizione (dataset dei Comuni monitorati)</span>
+    <span>Elaborazione Radar – QN</span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  var R = Radar, fmt = R.fmt, f0 = function (v) { return fmt(v, 0); };
+  var MIN_N = 10;
+  R.loadCSV("../data/rimandati-comuni-regioni.csv").then(function (rows) {
+    var data = rows.map(function (r) {
+      var d = { k: r["Regione"], n: R.num(r["Comuni monitorati"]), p: R.num(r["Comuni che pubblicano l'elenco"]) };
+      d.q = d.p / d.n; d.small = d.n < MIN_N; return d;
+    });
+    var N = d3.sum(data, function (d) { return d.n; }), P = d3.sum(data, function (d) { return d.p; }), nat = P / N;
+    var big = data.filter(function (d) { return !d.small; });
+    var worst = big.reduce(function (a, b) { return b.q < a.q ? b : a; });
+
+    var bigNum = d3.select("#big-num"), fp = function (v) { return fmt(v, 1) + "%"; };
+    d3.select("#big-label").text("dei " + f0(N) + " Comuni monitorati pubblica l'elenco dei beni confiscati ricevuti. " +
+      "In " + worst.k + " la quota scende al " + fmt(worst.q * 100, 1) + "%: " + f0(worst.n - worst.p) + " Comuni su " + f0(worst.n) + " non lo pubblicano");
+    if (R.reduced) bigNum.text(fp(nat * 100));
+    else { bigNum.text(fp(0)); R.onFirstView(document.getElementById("big"), function () { R.countUp(bigNum, nat * 100, fp, "play"); }); }
+    d3.select("#nota").text("Monitoraggio di cittadinanza attiva svolto da volontari: il rapporto stima un'affidabilità del dato non inferiore all'88,5%. " +
+      "Escluso il Comune di Erice, per cui gli autori hanno segnalato un errore di rilevazione dopo la pubblicazione. Considerando anche Regioni, Province e Città metropolitane, la quota sale all'80% degli enti; nella prima edizione, nel 2021, era il 38%.");
+
+    var order = "quota", lastW = 0;
+    var host = document.getElementById("chart");
+    var tip = R.tooltip(host), clear = function () {};
+    R.dismissOutside(host, function () { tip.hide(); clear(); });
+    d3.selectAll(".r-toggle button").on("click", function () {
+      order = this.getAttribute("data-k");
+      d3.selectAll(".r-toggle button").attr("aria-pressed", function () { return this.getAttribute("data-k") === order ? "true" : "false"; });
+      tip.hide(); draw(lastW, "move");
+    });
+
+    var svg = d3.select(host).insert("svg", ".r-tip").attr("role", "img")
+      .attr("aria-label", "Quota di Comuni che pubblicano l'elenco dei beni confiscati per regione. Media " + fmt(nat * 100, 1) + "%, ultima " + worst.k + " con il " + fmt(worst.q * 100, 1) + "%.");
+    svg.append("title").text("Trasparenza dei Comuni sui beni confiscati, per regione");
+    var gAx = svg.append("g"), gRow = svg.append("g"), gAnn = svg.append("g").attr("class", "anno");
+    R.responsive(host, function (W, phase) { lastW = W; draw(W, phase); });
+
+    function draw(W, phase) {
+      var narrow = R.isNarrow(W);
+      var row = narrow ? 26 : 25, labW = narrow ? 104 : 160;
+      var SHORT = { "Friuli Venezia Giulia": "Friuli V. G.", "Trentino-Alto Adige": "Trentino-A. A.", "Emilia-Romagna": "Emilia-Rom." };
+      var m = { top: 26, right: narrow ? 30 : 60, bottom: 22, left: labW };
+      var sorted = data.slice().sort(order === "quota"
+        ? function (a, b) { return d3.descending(a.q, b.q) || d3.descending(a.n, b.n); }
+        : function (a, b) { return d3.descending(a.n, b.n); });
+      var H = m.top + m.bottom + row * sorted.length;
+      var x = d3.scaleLinear().domain([0.5, 1]).range([m.left, W - m.right]);
+      var rr = d3.scaleSqrt().domain([0, d3.max(data, function (d) { return d.n; })]).range([0, narrow ? 10 : 11.5]);
+      var yOf = function (d) { return m.top + sorted.indexOf(d) * row + row / 2; };
+      var dur = phase === "static" ? 0 : R.DUR;
+      svg.attr("width", W).attr("height", H);
+
+      gAx.selectAll("*").remove();
+      var ticks = narrow ? [0.5, 0.75, 1] : [0.5, 0.6, 0.7, 0.8, 0.9, 1];
+      gAx.append("g").attr("class", "grid").selectAll("line").data(ticks).join("line")
+        .attr("x1", x).attr("x2", x).attr("y1", m.top - 6).attr("y2", H - m.bottom);
+      gAx.append("g").attr("class", "axis").selectAll("text").data(ticks).join("text").attr("class", "tick-label")
+        .attr("x", x).attr("y", 10).attr("text-anchor", "middle").text(function (d) { return fmt(d * 100, 0) + "%"; });
+      // linea della media nazionale
+      gAx.append("line").attr("x1", x(nat)).attr("x2", x(nat)).attr("y1", m.top - 6).attr("y2", H - m.bottom + 2)
+        .style("stroke", "var(--ink)").style("stroke-width", 1).style("stroke-dasharray", "3 3");
+
+      var rows = gRow.selectAll("g.row").data(sorted, function (d) { return d.k; });
+      var ent = rows.enter().append("g").attr("class", "row mark").attr("transform", function (d) { return "translate(0," + yOf(d) + ")"; });
+      ent.append("text").attr("class", "tick-label lab").attr("x", m.left - 14).attr("text-anchor", "end").attr("dy", "0.35em");
+      ent.append("line").attr("class", "stem");
+      ent.append("circle").attr("class", "dot");
+      ent.append("text").attr("class", "val-label val").attr("dy", "0.35em");
+      var all = ent.merge(rows);
+      all.select(".lab").attr("x", m.left - 14).text(function (d) { return narrow && SHORT[d.k] ? SHORT[d.k] : d.k; })
+        .style("fill", function (d) { return d === worst ? "var(--red)" : "var(--ink)"; })
+        .style("font-weight", function (d) { return d === worst ? 600 : null; });
+      all.select(".stem").attr("x1", x(0.5)).attr("y1", 0).attr("y2", 0);
+      all.select(".dot").attr("r", function (d) { return Math.max(3, rr(d.n)); })
+        .style("fill", function (d) { return d.small ? "var(--bg)" : d === worst ? "var(--red)" : "var(--blue)"; })
+        .style("stroke", function (d) { return d.small ? "var(--grey)" : "var(--bg)"; })
+        .style("stroke-width", function (d) { return d.small ? 1.5 : 1; })
+        .style("fill-opacity", function (d) { return d.small ? 1 : 0.9; });
+      all.select(".val").text(function (d) { return fmt(d.q * 100, 0) + "%"; })
+        .style("fill", function (d) { return d === worst ? "var(--red)" : d.small ? "var(--ink-2)" : null; });
+
+      function place(s, t) {
+        s.attr("transform", function (d) { return "translate(0," + yOf(d) + ")"; });
+        s.select(".stem").attr("x2", function (d) { return x(d.q * t + 0.5 * (1 - t)); });
+        s.select(".dot").attr("cx", function (d) { return x(d.q * t + 0.5 * (1 - t)); });
+        var left = function (d) { return narrow && d.q > 0.9; };
+        s.select(".val").attr("text-anchor", function (d) { return left(d) ? "end" : "start"; })
+          .attr("x", function (d) { var cx = x(d.q * t + 0.5 * (1 - t)), r = Math.max(3, rr(d.n)) + 5; return left(d) ? cx - r : cx + r; });
+      }
+      if (phase === "pre") place(all, 0);
+      else if (phase === "play") { place(all, 0); all.transition().duration(dur).ease(R.EASE).delay(function (d, i) { return i * 25; }).call(function (tr) { place(tr, 1); }); }
+      else if (phase === "move") all.transition().duration(dur).ease(R.EASE).call(function (tr) { place(tr, 1); });
+      else place(all.interrupt(), 1);
+
+      // etichetta della media
+      gAnn.selectAll("*").remove();
+      gAnn.append("text").attr("x", x(nat)).attr("text-anchor", "middle").attr("y", H - 6)
+        .style("font-size", "12px").text("Italia " + fmt(nat * 100, 1) + "%");
+
+      clear = function () { all.classed("is-dimmed", false); };
+      all.selectAll("rect.hit").remove();
+      all.append("rect").attr("class", "hit").attr("x", 0).attr("width", W).attr("y", -row / 2).attr("height", row)
+        .on("pointerenter pointerdown", function (ev, d) {
+          all.classed("is-dimmed", function (q) { return q !== d; });
+          tip.show(R.tipHTML({ title: d.k, value: fmt(d.q * 100, 1) + "%", unit: "pubblica l'elenco",
+            rows: [["Comuni monitorati", f0(d.n)], ["Pubblicano", f0(d.p)], ["Non pubblicano", f0(d.n - d.p)]],
+            note: d.small ? "Meno di " + MIN_N + " Comuni: la quota cambia molto anche per un solo Comune." : null }),
+            Math.min(x(d.q), W - 60), yOf(d) - 6);
+        })
+        .on("pointerleave", function (ev) { if (ev.pointerType === "mouse") { tip.hide(); clear(); } });
+      R.scheduleHeight();
+    }
+  }).catch(function (e) { R.fail("#chart", e); });
+})();
+</script>
+</body>
+</html>
