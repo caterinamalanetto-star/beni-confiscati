@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mappa dei Comuni con beni confiscati che pubblicano l'elenco – Radar QN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,700&display=swap">
+<link rel="stylesheet" href="../assets/radar.css">
+<style>
+  .r-toggle { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 999px; padding: 2px; margin: 0 0 12px; }
+  .r-toggle button { font: 500 13px/1 var(--sans); color: var(--ink-2); background: none; border: 0; border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+  .r-toggle button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .r-toggle button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  .mapwrap { display: flex; gap: 24px; align-items: flex-start; }
+  #map { flex: none; position: relative; }
+  #map svg { touch-action: manipulation; overflow: hidden; }
+  .side { flex: 1 1 0; min-width: 0; padding-top: 4px; }
+  .side__hint { font-size: 12px; color: var(--ink-2); margin: 0 0 14px; }
+  .panel__t { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
+  .panel__num { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; color: var(--red); font-variant-numeric: tabular-nums; }
+  .panel__lab { font-size: 13px; line-height: 1.4; color: var(--ink-2); margin: 4px 0 0; }
+  .back { margin-top: 14px; font: 500 13px/1 var(--sans); color: var(--ink); background: none; border: 1px solid var(--rule); border-radius: 999px; padding: 7px 12px; cursor: pointer; }
+  .back[hidden] { display: none; }
+  .reg { stroke: var(--bg); stroke-width: 0.8; cursor: pointer; transition: fill 160ms ease; }
+  .reg:hover { fill: var(--grey-4); }
+  .reg.is-on { fill: var(--grey-4); }
+  @media (max-width: 559px) {
+    .mapwrap { flex-direction: column; gap: 4px; }
+    .side { width: 100%; padding-top: 0; }
+  }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="../assets/radar.js"></script>
+</head>
+<body>
+<main class="radar">
+  <header>
+    <h1 class="r-title">I Comuni che hanno ricevuto beni confiscati e non ne pubblicano l'elenco</h1>
+    <p class="r-sub">Comuni destinatari di immobili confiscati alla criminalità organizzata, per pubblicazione dell'elenco dei beni sul sito istituzionale. Monitoraggio civico RimanDATI, quarta edizione (2026)</p>
+  </header>
+
+  <div class="r-big" id="big" aria-hidden="true">
+    <span class="r-big__num" id="big-num" style="color:var(--red)">&nbsp;</span>
+    <span class="r-big__label" id="big-label"></span>
+  </div>
+
+  <figure class="r-chart" id="chart">
+    <div class="r-toggle" role="group" aria-label="Scegli cosa mostrare">
+      <button type="button" data-k="tutti" aria-pressed="true">Tutti i Comuni</button>
+      <button type="button" data-k="no" aria-pressed="false">Solo chi non pubblica</button>
+    </div>
+    <div class="mapwrap">
+      <div id="map"></div>
+      <aside class="side">
+        <p class="side__hint">Tocca una regione per ingrandirla, passa su un pallino per il nome del Comune.</p>
+        <div id="panel" aria-live="polite"></div>
+        <button type="button" class="back" id="back" hidden>← Tutta Italia</button>
+      </aside>
+    </div>
+  </figure>
+  <div class="r-key">
+    <span><i class="sw" style="background:var(--blue);border-radius:50%"></i>Pubblica l'elenco</span>
+    <span><i class="sw" style="background:var(--red);border-radius:50%"></i>Non pubblica l'elenco</span>
+  </div>
+  <p class="r-note" id="nota"></p>
+
+  <footer class="r-foot">
+    <span>Fonte: Libera, Gruppo Abele, Università di Torino, RimanDATI. Quarta edizione; confini: openpolis su dati Istat</span>
+    <span>Elaborazione Radar – QN</span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  var R = Radar, fmt = R.fmt, f0 = function (v) { return fmt(v, 0); };
+
+  // decodifica minima di un TopoJSON (solo poligoni)
+  function topoFeatures(topo, name) {
+    var tr = topo.transform, arcs = topo.arcs.map(function (a) {
+      var x = 0, y = 0;
+      return a.map(function (p) { x += p[0]; y += p[1]; return tr ? [x * tr.scale[0] + tr.translate[0], y * tr.scale[1] + tr.translate[1]] : p; });
+    });
+    function ring(idx) {
+      var out = [];
+      idx.forEach(function (i) {
+        var a = i >= 0 ? arcs[i] : arcs[~i].slice().reverse();
+        out = out.concat(out.length ? a.slice(1) : a);
+      });
+      return out;
+    }
+    return topo.objects[name].geometries.map(function (g) {
+      var coords = g.type === "Polygon" ? g.arcs.map(ring) : g.arcs.map(function (p) { return p.map(ring); });
+      return { type: "Feature", properties: g.properties, geometry: { type: g.type, coordinates: coords } };
+    });
+  }
+  // d3-geo vuole gli anelli esterni in senso orario
+  function rewind(f) {
+    function fix(r, outer) { var a = d3.polygonArea(r); if ((outer && a < 0) || (!outer && a > 0)) r.reverse(); return r; }
+    var polys = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
+    polys.forEach(function (p) { p.forEach(function (r, i) { fix(r, i === 0); }); });
+    return f;
+  }
+
+  Promise.all([R.loadCSV("../data/rimandati-comuni-mappa.csv"), fetch("../data/regioni-italia.topo.json").then(function (r) { return r.json(); })])
+  .then(function (res) {
+    var com = res[0].map(function (r) {
+      return { k: r["Comune"], pr: r["Provincia"], reg: r["Regione"], pub: r["Pubblica l'elenco"] === "sì", lon: R.num(r["Longitudine"]), lat: R.num(r["Latitudine"]) };
+    });
+    var regs = topoFeatures(res[1], "regions").map(rewind);
+    var N = com.length, NO = com.filter(function (d) { return !d.pub; }).length;
+    function stats(reg) {
+      var s = com.filter(function (d) { return !reg || d.reg === reg; });
+      var no = s.filter(function (d) { return !d.pub; }).length;
+      return { n: s.length, no: no };
+    }
+
+    var bigNum = d3.select("#big-num");
+    d3.select("#big-label").text("Comuni su " + f0(N) + " destinatari di immobili confiscati non pubblicano sul proprio sito l'elenco dei beni ricevuti, come prevede il Codice antimafia");
+    if (R.reduced) bigNum.text(f0(NO));
+    else { bigNum.text("0"); R.onFirstView(document.getElementById("big"), function () { R.countUp(bigNum, NO, f0, "play"); }); }
+    d3.select("#nota").text("Ogni pallino è un Comune, collocato al centro del suo territorio. Monitoraggio di cittadinanza attiva: il rapporto stima un'affidabilità del dato non inferiore all'88,5%. " +
+      "Escluso il Comune di Erice, per cui gli autori hanno segnalato un errore di rilevazione. I Comuni nel frattempo fusi con altri sono collocati nel nuovo Comune.");
+
+    var mode = "tutti", zoomReg = null, lastW = 0;
+    var host = document.getElementById("chart"), mapEl = document.getElementById("map");
+    var tip = R.tooltip(host);
+    R.dismissOutside(host, function () { tip.hide(); });
+
+    function panel() {
+      var s = stats(zoomReg), p = d3.select("#panel").html("");
+      p.append("div").attr("class", "panel__t").text(zoomReg || "Italia");
+      p.append("div").attr("class", "panel__num").text(f0(s.no));
+      p.append("p").attr("class", "panel__lab").text((s.no === 1 ? "Comune" : "Comuni") + " su " + f0(s.n) + " non pubblica" + (s.no === 1 ? "" : "no") +
+        " l'elenco (" + fmt(s.n ? s.no / s.n * 100 : 0, 1) + "%)");
+      d3.select("#back").attr("hidden", zoomReg ? null : true);
+    }
+    panel();
+
+    d3.selectAll(".r-toggle button").on("click", function () {
+      mode = this.getAttribute("data-k");
+      d3.selectAll(".r-toggle button").attr("aria-pressed", function () { return this.getAttribute("data-k") === mode ? "true" : "false"; });
+      style(true);
+    });
+    d3.select("#back").on("click", function () { zoomReg = null; panel(); zoomTo(true); });
+
+    var svg, gMap, dots, proj, path, W0, H0, kNow = 1;
+    function style(anim) {
+      var t = dots.transition().duration(anim ? 400 : 0);
+      t.style("fill", function (d) { return d.pub ? (mode === "no" ? "var(--grey-4)" : "var(--blue)") : "var(--red)"; })
+       .style("opacity", function (d) { return d.pub && mode === "no" ? 0.35 : 0.9; });
+    }
+    function zoomTo(anim) {
+      var tr = d3.zoomIdentity;
+      if (zoomReg) {
+        var f = regs.filter(function (r) { return r.properties.reg_name === zoomReg; })[0];
+        var b = path.bounds(f), dx = b[1][0] - b[0][0], dy = b[1][1] - b[0][1];
+        var k = Math.min(8, 0.85 / Math.max(dx / W0, dy / H0));
+        tr = d3.zoomIdentity.translate(W0 / 2, H0 / 2).scale(k).translate(-(b[0][0] + b[1][0]) / 2, -(b[0][1] + b[1][1]) / 2);
+      }
+      kNow = tr.k;
+      var g = anim ? gMap.transition().duration(R.reduced ? 0 : 750).ease(d3.easeCubicInOut) : gMap;
+      g.attr("transform", tr.toString());
+      var r0 = W0 < 400 ? 2 : 2.6;
+      (anim ? dots.transition().duration(R.reduced ? 0 : 750) : dots).attr("r", r0 / Math.sqrt(tr.k)).style("stroke-width", 0.6 / tr.k);
+      gMap.selectAll(".reg").classed("is-on", function (r) { return r.properties.reg_name === zoomReg; }).style("stroke-width", 0.8 / tr.k);
+      tip.hide();
+    }
+
+    R.responsive(host, function (W, phase) {
+      lastW = W;
+      var narrow = W < 560;
+      W0 = narrow ? W : Math.min(470, Math.round(W * 0.64));
+      H0 = Math.round(W0 * 1.12);
+      d3.select(mapEl).select("svg").remove();
+      proj = d3.geoConicConformal().parallels([38, 46]).rotate([-12.5, 0]).fitExtent([[4, 4], [W0 - 4, H0 - 4]], { type: "FeatureCollection", features: regs });
+      path = d3.geoPath(proj);
+      com.forEach(function (d) { var p = proj([d.lon, d.lat]); d.x = p[0]; d.y = p[1]; });
+      svg = d3.select(mapEl).append("svg").attr("width", W0).attr("height", H0).attr("role", "img")
+        .attr("aria-label", "Mappa d'Italia con un pallino per ciascuno dei " + f0(N) + " Comuni destinatari di beni confiscati. " + f0(NO) + " non pubblicano l'elenco.");
+      svg.append("title").text("Comuni con beni confiscati e pubblicazione dell'elenco");
+      var clip = svg.append("clipPath").attr("id", "clip").append("rect").attr("width", W0).attr("height", H0);
+      gMap = svg.append("g").attr("clip-path", null).append("g");
+      gMap.append("g").selectAll("path").data(regs).join("path").attr("class", "reg").attr("d", path)
+        .style("fill", "var(--grey-5)")
+        .on("click", function (ev, f) {
+          var n = f.properties.reg_name;
+          zoomReg = zoomReg === n ? null : (stats(n).n ? n : null);
+          panel(); zoomTo(true);
+        });
+      var ordered = com.slice().sort(function (a, b) { return (a.pub === b.pub) ? 0 : a.pub ? -1 : 1; }); // rossi sopra
+      dots = gMap.append("g").attr("pointer-events", "none").selectAll("circle").data(ordered).join("circle")
+        .attr("cx", function (d) { return d.x; }).attr("cy", function (d) { return d.y; })
+        .style("stroke", "var(--bg)");
+      style(false);
+      zoomTo(false);
+      // ingresso: prima i pallini blu, poi i rossi
+      if (phase === "pre") dots.attr("r", 0);
+      else if (phase === "play") {
+        var rr = (W0 < 400 ? 2 : 2.6) / Math.sqrt(kNow);
+        dots.attr("r", 0).transition().delay(function (d) { return (d.pub ? 0 : R.DUR * 0.6) + (H0 - d.y) * 0.6; }).duration(300).attr("r", rr);
+      }
+
+      // tooltip sul Comune più vicino
+      var del = null;
+      svg.on("pointermove pointerdown", function (ev) {
+        var t = d3.zoomTransform(gMap.node()), pt = d3.pointer(ev, gMap.node());
+        var vis = com.filter(function (d) { return mode === "tutti" || !d.pub; });
+        var best = null, bd = 14 / kNow;
+        vis.forEach(function (d) { var dd = Math.hypot(d.x - pt[0], d.y - pt[1]); if (dd < bd) { bd = dd; best = d; } });
+        if (!best) { tip.hide(); return; }
+        var hp = d3.pointer(ev, host);
+        tip.show(R.tipHTML({ title: best.k + " (" + best.pr + ")", value: best.pub ? "Pubblica" : "Non pubblica", unit: "l'elenco", rows: [["Regione", best.reg]] }), hp[0], hp[1]);
+      }).on("pointerleave", function (ev) { if (ev.pointerType === "mouse") tip.hide(); });
+      R.scheduleHeight();
+    });
+  }).catch(function (e) { R.fail("#chart", e); });
+})();
+</script>
+</body>
+</html>
